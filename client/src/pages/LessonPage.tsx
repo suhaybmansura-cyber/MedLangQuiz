@@ -1,70 +1,95 @@
 import { useState } from "react";
-import { ArrowRight, X } from "lucide-react";
+import { X } from "lucide-react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { useLocation, useParams } from "wouter";
 import { Button } from "@/components/ui/button";
 import QuestionCard from "@/components/QuestionCard";
 import LessonCompleteModal from "@/components/LessonCompleteModal";
-import type { Question } from "@shared/schema";
+import { fetchLessonById, fetchQuestionsByLessonId, updateLessonProgress } from "@/lib/api";
+import { useUserStore } from "@/lib/userStore";
+import { queryClient } from "@/lib/queryClient";
 
 export default function LessonPage() {
+  const { id } = useParams();
+  const [, setLocation] = useLocation();
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [correctAnswers, setCorrectAnswers] = useState(0);
   const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const { userId, updateXP } = useUserStore();
 
-  // todo: remove mock functionality
-  const mockQuestions: Question[] = [
-    {
-      id: '1',
-      lessonId: '1',
-      type: 'multiple-choice',
-      questionText: 'Which chamber of the heart receives oxygenated blood from the lungs?',
-      options: ['Right atrium', 'Left atrium', 'Right ventricle', 'Left ventricle'],
-      correctAnswer: 'Left atrium',
-      explanationAr: 'الأذين الأيسر يستقبل الدم المؤكسج من الرئتين عبر الأوردة الرئوية.',
-      explanationEn: 'The left atrium receives oxygenated blood from the lungs via the pulmonary veins.',
+  const { data: lesson } = useQuery({
+    queryKey: ['/api/lessons', id],
+    queryFn: () => fetchLessonById(id!),
+    enabled: !!id,
+  });
+
+  const { data: questions = [], isLoading } = useQuery({
+    queryKey: ['/api/lessons', id, 'questions'],
+    queryFn: () => fetchQuestionsByLessonId(id!),
+    enabled: !!id,
+  });
+
+  const progressMutation = useMutation({
+    mutationFn: updateLessonProgress,
+    onSuccess: (data) => {
+      if (data.xpEarned) {
+        updateXP(data.xpEarned);
+      }
+      queryClient.invalidateQueries({ queryKey: ['/api/lessons'] });
     },
-    {
-      id: '2',
-      lessonId: '1',
-      type: 'true-false',
-      questionText: 'The mitral valve is located between the left atrium and left ventricle.',
-      correctAnswer: 'True',
-      explanationAr: 'الصمام التاجي يقع بين الأذين الأيسر والبطين الأيسر ويمنع تدفق الدم العكسي.',
-      explanationEn: 'The mitral valve is located between the left atrium and left ventricle and prevents backflow.',
-    },
-    {
-      id: '3',
-      lessonId: '1',
-      type: 'multiple-choice',
-      questionText: 'Which blood vessel carries deoxygenated blood from the right ventricle to the lungs?',
-      options: ['Pulmonary artery', 'Pulmonary vein', 'Aorta', 'Vena cava'],
-      correctAnswer: 'Pulmonary artery',
-      explanationAr: 'الشريان الرئوي ينقل الدم غير المؤكسج من البطين الأيمن إلى الرئتين للأكسجة.',
-      explanationEn: 'The pulmonary artery carries deoxygenated blood from the right ventricle to the lungs for oxygenation.',
-    },
-  ];
+  });
 
   const handleAnswer = (isCorrect: boolean) => {
     if (isCorrect) {
       setCorrectAnswers(prev => prev + 1);
     }
 
-    if (currentQuestionIndex < mockQuestions.length - 1) {
+    if (currentQuestionIndex < questions.length - 1) {
       setCurrentQuestionIndex(prev => prev + 1);
     } else {
+      const score = (correctAnswers + (isCorrect ? 1 : 0)) / questions.length * 100;
+      progressMutation.mutate({
+        userId,
+        lessonId: id!,
+        completed: score >= 70,
+        score,
+        attempts: 1,
+      });
       setShowCompleteModal(true);
     }
   };
 
   const handleExit = () => {
-    console.log('Exit lesson');
+    setLocation('/');
   };
 
   const handleContinue = () => {
-    console.log('Continue to next lesson');
-    setShowCompleteModal(false);
+    setLocation('/');
   };
 
-  const xpEarned = Math.round((correctAnswers / mockQuestions.length) * 50);
+  const xpEarned = lesson ? Math.round((correctAnswers / questions.length) * lesson.xp) : 0;
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center space-y-4" dir="rtl">
+          <div className="text-6xl">📚</div>
+          <p className="text-lg text-muted-foreground">جاري تحميل الأسئلة...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!lesson || questions.length === 0) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center space-y-4" dir="rtl">
+          <p className="text-lg text-muted-foreground">لم يتم العثور على الدرس</p>
+          <Button onClick={handleExit}>العودة للرئيسية</Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background" dir="rtl">
@@ -78,16 +103,16 @@ export default function LessonPage() {
           >
             <X className="h-5 w-5" />
           </Button>
-          <h1 className="text-lg font-bold" data-testid="text-lesson-title">تشريح القلب</h1>
+          <h1 className="text-lg font-bold" data-testid="text-lesson-title">{lesson.titleAr}</h1>
           <div className="w-10" />
         </div>
       </header>
 
       <main className="container mx-auto px-4 py-8 max-w-4xl">
         <QuestionCard
-          question={mockQuestions[currentQuestionIndex]}
+          question={questions[currentQuestionIndex]}
           questionNumber={currentQuestionIndex + 1}
-          totalQuestions={mockQuestions.length}
+          totalQuestions={questions.length}
           onAnswer={handleAnswer}
         />
       </main>
@@ -97,7 +122,7 @@ export default function LessonPage() {
         onClose={() => setShowCompleteModal(false)}
         xpEarned={xpEarned}
         correctAnswers={correctAnswers}
-        totalQuestions={mockQuestions.length}
+        totalQuestions={questions.length}
         onContinue={handleContinue}
       />
     </div>
